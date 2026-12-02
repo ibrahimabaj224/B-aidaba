@@ -1,5 +1,4 @@
-/* AÏDABA Market : notifications même application fermée ou téléphone verrouillé.
-   À placer à la RACINE du dépôt GitHub (à côté de index.html). */
+
 importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js");
 importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js");
 
