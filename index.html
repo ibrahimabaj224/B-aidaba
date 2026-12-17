@@ -40,7 +40,6 @@
   --soft: #374151;
   --shadow: 0 6px 24px rgba(0,0,0,.4);
 }
-.captcha-wrap{width:100%;overflow:hidden;align-items:center}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:Inter,system-ui,sans-serif;background:var(--page);color:var(--ink);padding-bottom:90px;transition:background .2s,color .2s}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -920,6 +919,35 @@ const SUPABASE_ANON_KEY = "sb_publishable_fzJA6VFCIOsNb72KSygurA_3tN8Wz4h";
 const SUPPORT_WHATSAPP = "https://wa.me/224660634837";
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+// Cloudflare Turnstile — clé publique du widget AÏDABA Market.
+const AIDABA_TURNSTILE_SITE_KEY = "0x4AAAAAAGzmsdxGSr7pITot";
+let aidabaTurnstileToken = "";
+let aidabaTurnstileWidgetId = null;
+function renderAidabaTurnstile(containerId){
+  const mount=()=>{
+    const box=document.getElementById(containerId);
+    if(!box || !window.turnstile) return;
+    try{ if(aidabaTurnstileWidgetId!==null) window.turnstile.remove(aidabaTurnstileWidgetId); }catch(e){}
+    aidabaTurnstileToken="";
+    aidabaTurnstileWidgetId=window.turnstile.render(box,{
+      sitekey:AIDABA_TURNSTILE_SITE_KEY,
+      theme:document.documentElement.getAttribute("data-theme")==="dark"?"dark":"light",
+      callback:(token)=>{aidabaTurnstileToken=token;},
+      "expired-callback":()=>{aidabaTurnstileToken="";},
+      "error-callback":()=>{aidabaTurnstileToken="";showToast("Le contrôle Cloudflare ne peut pas se charger. Vérifiez votre connexion et réessayez.");}
+    });
+  };
+  if(window.turnstile){mount();return;}
+  let count=0;const timer=setInterval(()=>{count++;if(window.turnstile){clearInterval(timer);mount();}else if(count>=80){clearInterval(timer);showToast("Cloudflare ne répond pas. Rechargez la page puis réessayez.");}},150);
+}
+function takeAidabaTurnstileToken(){
+  if(!aidabaTurnstileToken){showToast("Veuillez terminer la vérification Cloudflare avant de continuer.");return null;}
+  const token=aidabaTurnstileToken;aidabaTurnstileToken="";
+  try{if(window.turnstile && aidabaTurnstileWidgetId!==null)window.turnstile.reset(aidabaTurnstileWidgetId);}catch(e){}
+  return token;
+}
+
+
 // Firebase Cloud Messaging — configuration fournie pour le projet aidaba-market.
 const AIDABA_FIREBASE_CONFIG = {
   apiKey: "AIzaSyCP1CvMB-tKGpx-mSzd-x8IkU45Dz2gNUc",
@@ -1643,11 +1671,8 @@ function bindOrderRealtime(){
 }
 
 async function restoreSession(){
-  const {data}=await db.auth.getSession();
-  currentUser=data.session?.user||null;
-  if(currentUser){try{await saveMemberProfile(currentUser);}catch(e){console.warn("Profil membre à synchroniser :",e.message);}}
-  await loadShops();
-  refreshProfile();
+  // Enregistrer le listener immédiatement : le retour du lien e-mail peut déclencher
+  // PASSWORD_RECOVERY dès que Supabase traite le hash de redirection.
   db.auth.onAuthStateChange(async (_event,session)=>{
     if(_event === "PASSWORD_RECOVERY"){
       currentUser=session?.user||null;
@@ -1657,11 +1682,16 @@ async function restoreSession(){
     currentUser=session?.user||null;
     bindOrderRealtime();
     bindNotificationRealtime();
-    await loadShops();
+    if(_event !== "INITIAL_SESSION") await loadShops();
     refreshProfile();
     const adminRow=document.getElementById("seller-admin-row");
     if(adminRow)adminRow.classList.toggle("hidden",!isAidabaAdmin());
   });
+  const {data}=await db.auth.getSession();
+  currentUser=data.session?.user||null;
+  if(currentUser){try{await saveMemberProfile(currentUser);}catch(e){console.warn("Profil membre à synchroniser :",e.message);}}
+  await loadShops();
+  refreshProfile();
 }
 
 function refreshProfile(){
@@ -1696,11 +1726,13 @@ function showAuth(mode){
       <div class="field"><label><input id="auth-terms" type="checkbox" required> J'accepte les conditions d'utilisation et la politique de confidentialité.</label></div>`:`
       <div class="field"><label>Adresse e-mail</label><input id="auth-email" type="email" required autocomplete="email" placeholder="Votre adresse e-mail"></div>`}
       <div class="field"><label>Mot de passe</label><input id="auth-password" type="password" minlength="8" required autocomplete="${signup?"new-password":"current-password"}" placeholder="8 caractères minimum"></div>
+      <div id="aidaba-turnstile-auth" style="display:flex;justify-content:center;min-height:66px;margin:8px 0"></div>
       <button class="btn btn-green btn-block" type="submit">${signup?"Créer mon compte":"Se connecter"}</button>
       ${!signup?'<button type="button" class="su-link" onclick="forgotPassword()">Mot de passe oublié ?</button>':""}
       <button class="btn btn-outline btn-block" type="button" onclick="showAuth('${signup?"login":"signup"}')">${signup?"J'ai déjà un compte":"Créer un compte"}</button>
     </form>
   `);
+  renderAidabaTurnstile("aidaba-turnstile-auth");
 }
 function updateSignupAge(){
   const value=document.getElementById("auth-dob")?.value, out=document.getElementById("auth-age");
@@ -1752,6 +1784,8 @@ async function submitAuth(e,mode){
   const button=e.submitter||e.target.querySelector('button[type="submit"]');
   if(button){button.disabled=true;button.dataset.originalText=button.textContent;button.textContent="Veuillez patienter…";}
   try{
+    const captchaToken=takeAidabaTurnstileToken();
+    if(!captchaToken)return;
     if(mode==="signup"){
       const full_name=document.getElementById("auth-name").value.trim();
       const email=document.getElementById("auth-email").value.trim().toLowerCase();
@@ -1763,7 +1797,6 @@ async function submitAuth(e,mode){
       const photo=document.getElementById("auth-avatar-file")?.files?.[0]||null;
       if(!full_name||!email||!date_of_birth||!country||!city||!document.getElementById("auth-terms").checked)throw new Error("Complétez toutes les informations obligatoires et acceptez les conditions.");
       if(!Number.isInteger(age)||age<0||age>120)throw new Error("Date de naissance invalide.");
-      const captchaToken=requireAidabaCaptcha();if(!captchaToken)throw new Error("Terminez le contrôle de sécurité avant de créer votre compte.");
       const {data,error}=await db.auth.signUp({email,password,options:{data:{full_name,name:full_name,phone,date_of_birth,country,city,role:"client"},captchaToken}});
       if(error)throw error;
       if(data.user && data.session){
@@ -1779,7 +1812,6 @@ async function submitAuth(e,mode){
       return;
     }
     const email=document.getElementById("auth-email").value.trim().toLowerCase();
-    const captchaToken=requireAidabaCaptcha();if(!captchaToken)throw new Error("Terminez le contrôle de sécurité avant de vous connecter.");
     const result=await db.auth.signInWithPassword({email,password,options:{captchaToken}});
     if(result.error)throw result.error;
     currentUser=result.data.user||result.data.session?.user||null;
@@ -2480,44 +2512,17 @@ loadNotificationsList=async function(){
 const _st0=showToast;
 showToast=function(m,i){const t=String(m||""),M=[["Invalid login credentials","E-mail ou mot de passe incorrect."],["Email not confirmed","Confirmez d\u2019abord votre adresse e-mail grâce au lien reçu par e-mail."],["User already registered","Cette adresse e-mail a déjà un compte. Connectez-vous."],["rate limit","Trop de tentatives. Réessayez dans quelques minutes."],["Database error saving new user","Création du compte impossible pour le moment. Réessayez plus tard ou contactez le service."],["Failed to fetch","Pas de connexion Internet. Vérifiez votre réseau."]],x=M.find(a=>t.includes(a[0]));return _st0.call(this,x?x[1]:m,i);};
 function togglePw(id,b){const e=document.getElementById(id);if(!e)return;const show=e.type==="password";e.type=show?"text":"password";b.innerHTML=`<i data-lucide="${show?"eye-off":"eye"}"></i>`;refreshIcons();}
-/* ===== PROTECTION ANTI-BOTS : CLOUDFLARE TURNSTILE ===== */
-const AIDABA_TURNSTILE_SITE_KEY="0x4AAAAAAGzmsdxGSr7pITot";
-let aidabaCaptchaToken="";
-let aidabaTurnstileWidget=null;
-function renderAidabaCaptcha(containerId){
-  const mount=()=>{
-    const el=document.getElementById(containerId);
-    if(!el||!window.turnstile)return;
-    try{if(aidabaTurnstileWidget!==null){window.turnstile.remove(aidabaTurnstileWidget);aidabaTurnstileWidget=null;}}catch(e){}
-    aidabaCaptchaToken="";
-    aidabaTurnstileWidget=window.turnstile.render(el,{
-      sitekey:AIDABA_TURNSTILE_SITE_KEY,
-      theme:document.documentElement.classList.contains("dark")?"dark":"light",
-      callback:(token)=>{aidabaCaptchaToken=token;},
-      "expired-callback":()=>{aidabaCaptchaToken="";},
-      "error-callback":()=>{aidabaCaptchaToken="";showToast("Vérification de sécurité impossible. Réessayez.");}
-    });
-  };
-  if(window.turnstile){mount();return;}
-  let tries=0;const timer=setInterval(()=>{tries++;if(window.turnstile){clearInterval(timer);mount();}else if(tries>80){clearInterval(timer);showToast("Le contrôle de sécurité ne se charge pas. Vérifiez votre connexion.");}},150);
-}
-function requireAidabaCaptcha(){
-  if(!aidabaCaptchaToken){showToast("Veuillez terminer la vérification de sécurité avant de continuer.");return null;}
-  const token=aidabaCaptchaToken;aidabaCaptchaToken="";
-  try{if(window.turnstile&&aidabaTurnstileWidget!==null)window.turnstile.reset(aidabaTurnstileWidget);}catch(e){}
-  return token;
-}
-
 async function forgotPassword(){
   const email=(document.getElementById("auth-email")?.value||"").trim().toLowerCase();
   if(!email){showToast("Saisissez d'abord votre adresse e-mail.");return;}
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)){showToast("Adresse e-mail invalide.");return;}
-  const captchaToken=requireAidabaCaptcha();if(!captchaToken)return;
+  const captchaToken=takeAidabaTurnstileToken();
+  if(!captchaToken)return;
   try{
     const redirectTo="https://ibrahimabaj224.github.io/B-aidaba/";
     const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo,captchaToken});
     if(error)throw error;
-    openFullscreen("Vérifiez votre boîte e-mail",`<div class="panel"><div style="text-align:center;padding:18px 8px"><i data-lucide="mail-check" style="width:48px;height:48px;color:#1688ff"></i><h3>Demande envoyée</h3><p class="muted">Si un compte AÏDABA Market est associé à cette adresse, vous recevrez un lien pour réinitialiser votre mot de passe.</p><p class="muted">Ouvrez le message et cliquez sur le lien. Vous reviendrez automatiquement dans AÏDABA Market pour choisir votre nouveau mot de passe.</p><button class="btn btn-green btn-block" onclick="showAuth('login')">Retour à la connexion</button></div></div>`);
+    openFullscreen("Vérifiez votre boîte e-mail",`<div class="panel"><div style="text-align:center;padding:18px 8px"><i data-lucide="mail-check" style="width:48px;height:48px;color:#1688ff"></i><h3>Demande envoyée</h3><p class="muted">Si un compte AÏDABA Market est associé à cette adresse, vous recevrez un lien de réinitialisation.</p><p class="muted">Ouvrez l'e-mail et cliquez sur le lien. Vous serez redirigé vers AÏDABA Market pour saisir deux fois votre nouveau mot de passe.</p><button class="btn btn-green btn-block" onclick="showAuth('login')">Retour à la connexion</button></div></div>`);
   }catch(err){console.error("Réinitialisation du mot de passe :",err);showToast(err.message||"Impossible d'envoyer le lien de réinitialisation.");}
 }
 function showPasswordRecoveryForm(){
@@ -2549,7 +2554,6 @@ async function completePasswordRecovery(event){
 function loginHtml(){return `<div style="text-align:center;margin:8px 0 20px"><div class="auth-logo"><i data-lucide="shopping-bag"></i></div><h2 class="su-h">Connexion</h2><p class="muted">Bon retour sur AÏDABA Market.</p></div>
 <form class="form-grid" onsubmit="submitAuth(event,'login')"><div class="field"><input id="auth-email" type="email" required autocomplete="email" placeholder="Adresse e-mail"></div>
 <div class="field"><div class="pw"><input id="auth-password" type="password" required minlength="8" autocomplete="current-password" placeholder="Mot de passe"><button type="button" class="pw-eye" aria-label="Afficher le mot de passe" onclick="togglePw('auth-password',this)"><i data-lucide="eye"></i></button></div></div>
-<div id="aidaba-captcha-login" class="captcha-wrap" style="display:flex;justify-content:center;min-height:66px"></div>
 <button class="btn btn-green btn-block" type="submit">Se connecter</button><button type="button" class="su-link" onclick="forgotPassword()">Mot de passe oublié ?</button><div class="su-or"><span>ou</span></div><button class="btn btn-outline btn-block" type="button" onclick="showAuth('signup')">Créer un compte</button></form>`;}
 const SU={i:0,d:{country:"Guinée"},photo:null};
 const suAge=v=>{if(!v)return NaN;const b=new Date(v+"T00:00:00"),n=new Date();let a=n.getFullYear()-b.getFullYear();if(n.getMonth()<b.getMonth()||(n.getMonth()===b.getMonth()&&n.getDate()<b.getDate()))a--;return a;};
@@ -2563,11 +2567,11 @@ const SU_STEPS=[
  {t:"Où habitez-vous ?",s:"Pour vous montrer des vendeurs proches de vous.",h:()=>suF("country","Pays","text",'autocomplete="country-name"')+suF("city","Ville","text",'autocomplete="address-level2"'),k:["country","city"],v:d=>(!d.country||!d.city)?"Indiquez votre pays et votre ville.":""},
  {t:"Créez un mot de passe",s:"8 caractères minimum. Ne le partagez avec personne.",h:()=>suPw("pass","Mot de passe")+suPw("pass2","Confirmer le mot de passe"),k:["pass","pass2"],raw:1,v:d=>String(d.pass||"").length<8?"8 caractères minimum.":d.pass!==d.pass2?"Les mots de passe ne correspondent pas.":""},
  {t:"Ajoutez une photo",s:"Facultatif : vous pourrez la changer plus tard.",h:()=>'<div class="field"><input id="su-file" type="file" accept="image/*" onchange="previewLocalImage(this,\'su-prev\')"><img id="su-prev" class="avatar hidden" alt="Aperçu" style="width:96px;height:96px;margin-top:8px"></div>',k:[],skip:1,v:()=>""},
- {t:"Presque terminé",s:"Vérifiez vos informations.",final:1,k:[],v:()=>"",h:()=>`<div class="panel"><b>${esc((SU.d.first+" "+SU.d.last).trim())}</b>${SU.d.nick?` (${esc(SU.d.nick)})`:""}<p class="muted" style="margin-top:6px">${esc(SU.d.email)}<br>${esc(SU.d.phone)}<br>${esc(SU.d.city)}, ${esc(SU.d.country)}</p></div><label class="gros-check"><input type="checkbox" id="su-terms"><span>J\u2019accepte les ${typeof openLegal==="function"?"<a href=\"#\" onclick=\"openLegal('cgu');return false\">CGU</a>, les <a href=\"#\" onclick=\"openLegal('cgv');return false\">CGV</a> et la <a href=\"#\" onclick=\"openLegal('conf');return false\">politique de confidentialité</a>":"conditions d\u2019utilisation et la politique de confidentialité"}.</span></label><div id="aidaba-captcha-signup" style="display:flex;justify-content:center;min-height:66px;margin-top:12px"></div>`}
+ {t:"Presque terminé",s:"Vérifiez vos informations.",final:1,k:[],v:()=>"",h:()=>`<div class="panel"><b>${esc((SU.d.first+" "+SU.d.last).trim())}</b>${SU.d.nick?` (${esc(SU.d.nick)})`:""}<p class="muted" style="margin-top:6px">${esc(SU.d.email)}<br>${esc(SU.d.phone)}<br>${esc(SU.d.city)}, ${esc(SU.d.country)}</p></div><label class="gros-check"><input type="checkbox" id="su-terms"><span>J\u2019accepte les ${typeof openLegal==="function"?"<a href=\"#\" onclick=\"openLegal('cgu');return false\">CGU</a>, les <a href=\"#\" onclick=\"openLegal('cgv');return false\">CGV</a> et la <a href=\"#\" onclick=\"openLegal('conf');return false\">politique de confidentialité</a>":"conditions d\u2019utilisation et la politique de confidentialité"}.</span></label>`}
 ];
 function suRender(){const st=SU_STEPS[SU.i],box=document.getElementById("su-box");if(!box)return;
   box.innerHTML=`<div class="su-bar"><i style="width:${Math.round((SU.i+1)/SU_STEPS.length*100)}%"></i></div><small class="muted">Étape ${SU.i+1} sur ${SU_STEPS.length}</small><h2 class="su-h">${st.t}</h2><p class="muted" style="margin-bottom:14px">${st.s}</p><form class="form-grid" onsubmit="suNext(event)" novalidate>${st.h()}<div class="su-actions">${SU.i?'<button type="button" class="btn btn-outline" onclick="suGo(-1)">Retour</button>':""}<button class="btn btn-green" type="submit">${st.final?"Créer mon compte":st.skip?"Continuer":"Suivant"}</button></div>${st.skip?'<button type="button" class="btn btn-outline btn-block" onclick="SU.photo=null;suGo(1)">Passer cette étape</button>':""}${SU.i===0?'<button type="button" class="su-link" onclick="showAuth(\'login\')">J\u2019ai déjà un compte</button>':""}</form>`;
-  refreshIcons();if(st.final)renderAidabaCaptcha("aidaba-captcha-signup");const f=box.querySelector("input:not([type=file]):not([type=checkbox])");if(f&&!st.skip)setTimeout(()=>f.focus(),60);}
+  refreshIcons();const f=box.querySelector("input:not([type=file]):not([type=checkbox])");if(f&&!st.skip)setTimeout(()=>f.focus(),60);}
 function suGo(n){SU.i=Math.max(0,Math.min(SU_STEPS.length-1,SU.i+n));suRender();}
 function suNext(e){e.preventDefault();const st=SU_STEPS[SU.i];
   st.k.forEach(k=>{const el=document.getElementById("su-"+k);if(el)SU.d[k]=st.raw?el.value:el.value.trim();});
@@ -2577,11 +2581,10 @@ function suNext(e){e.preventDefault();const st=SU_STEPS[SU.i];
   suGo(1);}
 async function suFinish(btn){
   const d=SU.d,full_name=(d.first+" "+d.last).trim(),email=String(d.email).toLowerCase(),phone=normalizeAidabaPhone(d.phone);
-  const captchaToken=requireAidabaCaptcha();if(!captchaToken)return;
   if(btn){btn.disabled=true;btn.textContent="Veuillez patienter…";}
   try{
     const meta={full_name,name:full_name,first_name:d.first,last_name:d.last,nickname:d.nick||null,phone,date_of_birth:d.dob,country:d.country,city:d.city,role:"client",terms_accepted_at:new Date().toISOString()};
-    const {data,error}=await db.auth.signUp({email,password:d.pass,options:{data:meta,captchaToken}});if(error)throw error;
+    const {data,error}=await db.auth.signUp({email,password:d.pass,options:{data:meta}});if(error)throw error;
     const photo=SU.photo;SU.d={country:"Guinée"};SU.i=0;SU.photo=null;
     if(data.user&&data.session){currentUser=data.user;await saveMemberProfile(currentUser,{...data.user.user_metadata,...meta});
       if(photo){try{const url=await uploadFileToBucket(photo,"profile-photos");await db.auth.updateUser({data:{avatar_url:url}});await db.from("member_profiles").update({avatar_url:url}).eq("user_id",currentUser.id);}catch(pe){console.warn("Photo non envoyée :",pe.message);}}
@@ -2589,7 +2592,7 @@ async function suFinish(btn){
     else showEmailConfirmation(email);
   }catch(err){console.error("Inscription AÏDABA:",err);showToast(err.message||"Impossible de créer le compte.");if(btn){btn.disabled=false;btn.textContent="Créer mon compte";}}
 }
-showAuth=function(mode){if(mode==="signup"){openFullscreen("Créer un compte",'<div id="su-box"></div>');suRender();}else{openFullscreen("Connexion",loginHtml());refreshIcons();renderAidabaCaptcha("aidaba-captcha-login");}};
+showAuth=function(mode){if(mode==="signup"){openFullscreen("Créer un compte",'<div id="su-box"></div>');suRender();}else{openFullscreen("Connexion",loginHtml());refreshIcons();}};
 /* ===== GROS : case côté vendeur, choix côté client ===== */
 function toggleWholesale(){const on=document.getElementById("pub-wholesale-on")?.checked;document.getElementById("pub-wholesale-fields")?.classList.toggle("hidden",!on);}
 const _pubP=publishProduct;
