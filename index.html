@@ -942,9 +942,14 @@ function renderAidabaTurnstile(containerId){
 }
 function takeAidabaTurnstileToken(){
   if(!aidabaTurnstileToken){showToast("Veuillez terminer la vérification Cloudflare avant de continuer.");return null;}
-  const token=aidabaTurnstileToken;aidabaTurnstileToken="";
-  try{if(window.turnstile && aidabaTurnstileWidgetId!==null)window.turnstile.reset(aidabaTurnstileWidgetId);}catch(e){}
+  // Ne pas réinitialiser le widget avant que Supabase ait vérifié le jeton.
+  const token=aidabaTurnstileToken;
+  aidabaTurnstileToken="";
   return token;
+}
+function resetAidabaTurnstile(){
+  try{if(window.turnstile && aidabaTurnstileWidgetId!==null)window.turnstile.reset(aidabaTurnstileWidgetId);}catch(e){}
+  aidabaTurnstileToken="";
 }
 
 
@@ -1818,7 +1823,7 @@ async function submitAuth(e,mode){
     if(currentUser)await saveMemberProfile(currentUser);
     bindNotificationRealtime();bindOrderRealtime();await loadShops();closeFullscreen();refreshProfile();handleAidabaPushDeepLink();showToast("Connexion réussie !","check-circle");
   }catch(err){console.error("Authentification AÏDABA:",err);showToast(err.message||"Impossible de terminer l'opération.");}
-  finally{if(button){button.disabled=false;button.textContent=button.dataset.originalText||"Continuer";}}
+  finally{resetAidabaTurnstile();if(button){button.disabled=false;button.textContent=button.dataset.originalText||"Continuer";}}
 }
 
 async function logout(){
@@ -2524,6 +2529,7 @@ async function forgotPassword(){
     if(error)throw error;
     openFullscreen("Vérifiez votre boîte e-mail",`<div class="panel"><div style="text-align:center;padding:18px 8px"><i data-lucide="mail-check" style="width:48px;height:48px;color:#1688ff"></i><h3>Demande envoyée</h3><p class="muted">Si un compte AÏDABA Market est associé à cette adresse, vous recevrez un lien de réinitialisation.</p><p class="muted">Ouvrez l'e-mail et cliquez sur le lien. Vous serez redirigé vers AÏDABA Market pour saisir deux fois votre nouveau mot de passe.</p><button class="btn btn-green btn-block" onclick="showAuth('login')">Retour à la connexion</button></div></div>`);
   }catch(err){console.error("Réinitialisation du mot de passe :",err);showToast(err.message||"Impossible d'envoyer le lien de réinitialisation.");}
+  finally{resetAidabaTurnstile();}
 }
 function showPasswordRecoveryForm(){
   openFullscreen("Créer un nouveau mot de passe",`<div class="panel"><p class="muted">Choisissez un nouveau mot de passe. Saisissez-le deux fois pour confirmer.</p><form class="form-grid" onsubmit="completePasswordRecovery(event)">
