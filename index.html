@@ -2564,6 +2564,7 @@ async function completePasswordRecovery(event){
 function loginHtml(){return `<div style="text-align:center;margin:8px 0 20px"><div class="auth-logo"><i data-lucide="shopping-bag"></i></div><h2 class="su-h">Connexion</h2><p class="muted">Bon retour sur AÏDABA Market.</p></div>
 <form class="form-grid" onsubmit="submitAuth(event,'login')"><div class="field"><input id="auth-email" type="email" required autocomplete="email" placeholder="Adresse e-mail"></div>
 <div class="field"><div class="pw"><input id="auth-password" type="password" required minlength="8" autocomplete="current-password" placeholder="Mot de passe"><button type="button" class="pw-eye" aria-label="Afficher le mot de passe" onclick="togglePw('auth-password',this)"><i data-lucide="eye"></i></button></div></div>
+<div class="aidaba-turnstile-section" style="width:100%;margin:14px 0 10px;padding:12px 10px;border:1px solid #dbe4ef;border-radius:14px;background:var(--surface,#fff);text-align:center"><div style="font-weight:700;font-size:14px;margin-bottom:9px;color:var(--text,#172033)">Vérification de sécurité Cloudflare</div><div id="aidaba-turnstile-auth" style="display:flex;justify-content:center;align-items:center;min-height:66px;width:100%;overflow:visible"></div><small style="display:block;margin-top:6px;color:var(--muted,#64748b)">Validez la vérification avant de vous connecter ou de demander un lien de récupération.</small></div>
 <button class="btn btn-green btn-block" type="submit">Se connecter</button><button type="button" class="su-link" onclick="forgotPassword()">Mot de passe oublié ?</button><div class="su-or"><span>ou</span></div><button class="btn btn-outline btn-block" type="button" onclick="showAuth('signup')">Créer un compte</button></form>`;}
 const SU={i:0,d:{country:"Guinée"},photo:null};
 const suAge=v=>{if(!v)return NaN;const b=new Date(v+"T00:00:00"),n=new Date();let a=n.getFullYear()-b.getFullYear();if(n.getMonth()<b.getMonth()||(n.getMonth()===b.getMonth()&&n.getDate()<b.getDate()))a--;return a;};
@@ -2602,7 +2603,7 @@ async function suFinish(btn){
     else showEmailConfirmation(email);
   }catch(err){console.error("Inscription AÏDABA:",err);showToast(err.message||"Impossible de créer le compte.");if(btn){btn.disabled=false;btn.textContent="Créer mon compte";}}
 }
-showAuth=function(mode){if(mode==="signup"){openFullscreen("Créer un compte",'<div id="su-box"></div>');suRender();}else{openFullscreen("Connexion",loginHtml());refreshIcons();}};
+showAuth=function(mode){if(mode==="signup"){openFullscreen("Créer un compte",'<div id="su-box"></div>');suRender();}else{openFullscreen("Connexion",loginHtml());refreshIcons();renderAidabaTurnstile("aidaba-turnstile-auth");}};
 /* ===== GROS : case côté vendeur, choix côté client ===== */
 function toggleWholesale(){const on=document.getElementById("pub-wholesale-on")?.checked;document.getElementById("pub-wholesale-fields")?.classList.toggle("hidden",!on);}
 const _pubP=publishProduct;
