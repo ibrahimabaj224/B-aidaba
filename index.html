@@ -2747,8 +2747,12 @@ const SU_STEPS=[
  {t:"Presque terminé",s:"Vérifiez vos informations.",final:1,k:[],v:()=>"",h:()=>`<div class="panel"><b>${esc((SU.d.first+" "+SU.d.last).trim())}</b>${SU.d.nick?` (${esc(SU.d.nick)})`:""}<p class="muted" style="margin-top:6px">${esc(SU.d.email)}<br>${esc(SU.d.phone)}<br>${esc(SU.d.city)}, ${esc(SU.d.country)}</p></div><label class="gros-check"><input type="checkbox" id="su-terms"><span>J\u2019accepte les ${typeof openLegal==="function"?"<a href=\"#\" onclick=\"openLegal('cgu');return false\">CGU</a>, les <a href=\"#\" onclick=\"openLegal('cgv');return false\">CGV</a> et la <a href=\"#\" onclick=\"openLegal('conf');return false\">politique de confidentialité</a>":"conditions d\u2019utilisation et la politique de confidentialité"}.</span></label>`}
 ];
 function suRender(){const st=SU_STEPS[SU.i],box=document.getElementById("su-box");if(!box)return;
-  box.innerHTML=`<div class="su-bar"><i style="width:${Math.round((SU.i+1)/SU_STEPS.length*100)}%"></i></div><small class="muted">Étape ${SU.i+1} sur ${SU_STEPS.length}</small><h2 class="su-h">${st.t}</h2><p class="muted" style="margin-bottom:14px">${st.s}</p><form class="form-grid" onsubmit="suNext(event)" novalidate>${st.h()}<div class="su-actions">${SU.i?'<button type="button" class="btn btn-outline" onclick="suGo(-1)">Retour</button>':""}<button class="btn btn-green" type="submit">${st.final?"Créer mon compte":st.skip?"Continuer":"Suivant"}</button></div>${st.skip?'<button type="button" class="btn btn-outline btn-block" onclick="SU.photo=null;suGo(1)">Passer cette étape</button>':""}${SU.i===0?'<button type="button" class="su-link" onclick="showAuth(\'login\')">J\u2019ai déjà un compte</button>':""}</form>`;
-  refreshIcons();const f=box.querySelector("input:not([type=file]):not([type=checkbox])");if(f&&!st.skip)setTimeout(()=>f.focus(),60);}
+  // Le CAPTCHA doit être visible sur la dernière étape du formulaire d'inscription.
+  const captchaHtml=st.final?'<section class="aidaba-turnstile-section" style="width:100%;margin:14px 0 10px;padding:14px 10px;border:1px solid #dbe4ef;border-radius:14px;background:var(--white,#fff);text-align:center"><div style="font-weight:700;font-size:14px;margin-bottom:9px">Vérification de sécurité</div><div id="aidaba-turnstile-signup" style="display:flex;justify-content:center;min-height:66px"></div><p class="muted" style="font-size:12px;margin-top:7px">Cochez la vérification Cloudflare avant de créer votre compte.</p></section>':'';
+  box.innerHTML=`<div class="su-bar"><i style="width:${Math.round((SU.i+1)/SU_STEPS.length*100)}%"></i></div><small class="muted">Étape ${SU.i+1} sur ${SU_STEPS.length}</small><h2 class="su-h">${st.t}</h2><p class="muted" style="margin-bottom:14px">${st.s}</p><form class="form-grid" onsubmit="suNext(event)" novalidate>${st.h()}${captchaHtml}<div class="su-actions">${SU.i?'<button type="button" class="btn btn-outline" onclick="suGo(-1)">Retour</button>':""}<button class="btn btn-green" type="submit">${st.final?"Créer mon compte":st.skip?"Continuer":"Suivant"}</button></div>${st.skip?'<button type="button" class="btn btn-outline btn-block" onclick="SU.photo=null;suGo(1)">Passer cette étape</button>':""}${SU.i===0?'<button type="button" class="su-link" onclick="showAuth(\'login\')">J\u2019ai déjà un compte</button>':""}</form>`;
+  refreshIcons();
+  if(st.final)renderAidabaTurnstile("aidaba-turnstile-signup");
+  const f=box.querySelector("input:not([type=file]):not([type=checkbox])");if(f&&!st.skip)setTimeout(()=>f.focus(),60);}
 function suGo(n){SU.i=Math.max(0,Math.min(SU_STEPS.length-1,SU.i+n));suRender();}
 function suNext(e){e.preventDefault();const st=SU_STEPS[SU.i];
   st.k.forEach(k=>{const el=document.getElementById("su-"+k);if(el)SU.d[k]=st.raw?el.value:el.value.trim();});
@@ -2758,16 +2762,22 @@ function suNext(e){e.preventDefault();const st=SU_STEPS[SU.i];
   suGo(1);}
 async function suFinish(btn){
   const d=SU.d,full_name=(d.first+" "+d.last).trim(),email=String(d.email).toLowerCase(),phone=normalizeAidabaPhone(d.phone);
-  if(btn){btn.disabled=true;btn.textContent="Veuillez patienter…";}
+  if(btn){btn.disabled=true;btn.textContent="Vérification…";}
   try{
+    // Le jeton Turnstile est transmis à Supabase Auth, qui le valide côté serveur.
+    const captchaToken=takeAidabaTurnstileToken();
+    if(!captchaToken){if(btn){btn.disabled=false;btn.textContent="Créer mon compte";}return;}
+    if(btn)btn.textContent="Création du compte…";
     const meta={full_name,name:full_name,first_name:d.first,last_name:d.last,nickname:d.nick||null,phone,date_of_birth:d.dob,country:d.country,city:d.city,role:"client",terms_accepted_at:new Date().toISOString()};
-    const {data,error}=await db.auth.signUp({email,password:d.pass,options:{data:meta}});if(error)throw error;
+    const {data,error}=await db.auth.signUp({email,password:d.pass,options:{data:meta,captchaToken}});
+    if(error)throw error;
     const photo=SU.photo;SU.d={country:"Guinée"};SU.i=0;SU.photo=null;
     if(data.user&&data.session){currentUser=data.user;await saveMemberProfile(currentUser,{...data.user.user_metadata,...meta});
       if(photo){try{const url=await uploadFileToBucket(photo,"profile-photos");await db.auth.updateUser({data:{avatar_url:url}});await db.from("member_profiles").update({avatar_url:url}).eq("user_id",currentUser.id);}catch(pe){console.warn("Photo non envoyée :",pe.message);}}
       bindNotificationRealtime();bindOrderRealtime();await loadShops();closeFullscreen();refreshProfile();showToast("Compte créé avec succès.","check-circle");}
     else showEmailConfirmation(email);
   }catch(err){console.error("Inscription AÏDABA:",err);showToast(err.message||"Impossible de créer le compte.");if(btn){btn.disabled=false;btn.textContent="Créer mon compte";}}
+  finally{resetAidabaTurnstile();}
 }
 showAuth=function(mode){if(mode==="signup"){openFullscreen("Créer un compte",'<div id="su-box"></div>');suRender();}else{openFullscreen("Connexion",loginHtml());refreshIcons();renderAidabaTurnstile("aidaba-turnstile-auth");}};
 /* ===== GROS : case côté vendeur, choix côté client ===== */
